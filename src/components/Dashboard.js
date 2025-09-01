@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 
 const Dashboard = () => {
-  const { user, accessToken } = useAuth();
+  const { user, accessToken, loading: authLoading } = useAuth();
   const { sendInvitation, socket } = useSocket();
   const navigate = useNavigate();
   
@@ -42,123 +42,10 @@ const Dashboard = () => {
   const [statsUpdating, setStatsUpdating] = useState(false);
   const [lastUpdate, setLastUpdate] = useState(null);
 
-  // Listen for real-time game completion updates
-  useEffect(() => {
-    if (socket) {
-      // Listen for game completion events
-      socket.on('gameCompleted', (data) => {
-        console.log('Game completed:', data);
-        
-        // Update stats if this user was involved in the game
-        if (data.creatorStats.userId === user._id) {
-          setUserStats(data.creatorStats);
-        } else if (data.opponentStats.userId === user._id) {
-          setUserStats(data.opponentStats);
-        }
-        
-        // Refresh the data to show updated stats
-        fetchData();
-      });
-
-      // Listen for user stats updates
-      socket.on('userStatsUpdated', (updatedStats) => {
-        if (updatedStats.userId === user._id) {
-          setUserStats(updatedStats);
-        }
-      });
-
-      return () => {
-        socket.off('gameCompleted');
-        socket.off('userStatsUpdated');
-      };
-    }
-  }, [socket, user._id]);
-
-  // Listen for window events from SocketContext
-  useEffect(() => {
-    const handleGameCompleted = (event) => {
-      console.log('Dashboard: Window game completed event:', event.detail);
-      const { gameId, winner, playerStats } = event.detail;
-      
-      // Update stats immediately for better UX
-      if (playerStats.userId === user._id) {
-        console.log('Dashboard: Updating local stats for user:', user._id);
-        
-        setUserStats(prevStats => {
-          const newStats = {
-            ...prevStats,
-            gamesPlayed: prevStats.gamesPlayed + 1,
-            gamesWon: prevStats.gamesWon + (playerStats.isWinner ? 1 : 0),
-            gamesLost: prevStats.gamesLost + (playerStats.isWinner ? 0 : 1),
-            totalLinesCompleted: prevStats.totalLinesCompleted + playerStats.linesCompleted,
-            averageLinesPerGame: 0
-          };
-          
-          // Recalculate average lines per game
-          newStats.averageLinesPerGame = newStats.gamesPlayed > 0 
-            ? Math.round((newStats.totalLinesCompleted / newStats.gamesPlayed) * 10) / 10 
-            : 0;
-          
-          // Update achievement level
-          if (newStats.gamesWon >= 100) {
-            newStats.achievementLevel = 'Bingo Master';
-          } else if (newStats.gamesWon >= 50) {
-            newStats.achievementLevel = 'Bingo Expert';
-          } else if (newStats.gamesWon >= 25) {
-            newStats.achievementLevel = 'Bingo Pro';
-          } else if (newStats.gamesWon >= 10) {
-            newStats.achievementLevel = 'Bingo Player';
-          } else {
-            newStats.achievementLevel = 'Bingo Rookie';
-          }
-          
-          // Update win rate
-          newStats.winRate = newStats.gamesPlayed > 0 
-            ? Math.round((newStats.gamesWon / newStats.gamesPlayed) * 100 * 10) / 10 
-            : 0;
-          
-          console.log('Dashboard: New stats calculated:', newStats);
-          
-          // Set visual feedback
-          setStatsUpdating(true);
-          
-          // Clear updating state after animation
-          setTimeout(() => setStatsUpdating(false), 2000);
-          
-          return newStats;
-        });
-        
-        // Show success message
-        toast.success(playerStats.isWinner ? '🎉 You won! Stats updated!' : 'Game completed! Stats updated!');
-      }
-      
-      // Refresh data from backend after a short delay
-      setTimeout(() => {
-        fetchData();
-      }, 1000);
-    };
-
-    window.addEventListener('gameCompleted', handleGameCompleted);
+  // Define functions first to avoid use-before-define errors
+  const fetchData = useCallback(async () => {
+    if (!user?._id || !accessToken) return;
     
-    return () => {
-      window.removeEventListener('gameCompleted', handleGameCompleted);
-    };
-  }, [user.id]);
-
-  // Auto-refresh stats every 30 seconds
-  useEffect(() => {
-    const interval = setInterval(() => {
-      refreshUserStats();
-    }, 30000); // 30 seconds
-
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
     try {
       setLoading(true);
       console.log('Dashboard: Fetching data with token:', accessToken ? 'Token exists' : 'No token');
@@ -246,17 +133,17 @@ const Dashboard = () => {
       const dummyGames = [
         {
           _id: 'game-1',
-          creator: { _id: user._id, username: user.username },
+          creator: { _id: user?._id || 'unknown', username: user?.username || 'Unknown' },
           opponent: { _id: 'user-1', username: 'Alice' },
           status: 'completed',
-          winner: user._id,
+          winner: user?._id || 'unknown',
           createdAt: new Date(Date.now() - 86400000).toISOString(),
           updatedAt: new Date(Date.now() - 3600000).toISOString()
         },
         {
           _id: 'game-2',
           creator: { _id: 'user-2', username: 'Bob' },
-          opponent: { _id: user._id, username: user.username },
+          opponent: { _id: user?._id || 'unknown', username: user?.username || 'Unknown' },
           status: 'pending',
           createdAt: new Date(Date.now() - 7200000).toISOString(),
           updatedAt: new Date(Date.now() - 7200000).toISOString()
@@ -268,10 +155,12 @@ const Dashboard = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [user?._id, accessToken, user?.username]);
 
   // Function to refresh user stats
-  const refreshUserStats = async () => {
+  const refreshUserStats = useCallback(async () => {
+    if (!user?._id || !accessToken) return;
+    
     try {
       setStatsUpdating(true);
       const statsResponse = await axios.get('/api/users/stats', {
@@ -289,13 +178,15 @@ const Dashboard = () => {
     } finally {
       setStatsUpdating(false);
     }
-  };
+  }, [user?._id, accessToken]);
 
-  const createGame = async (opponentId) => {
+  const createGame = useCallback(async (opponentId) => {
+    if (!user?._id) return;
+    
     // Create dummy game instead of making API call
     const dummyGame = {
       _id: 'game-' + Date.now(),
-      creator: { _id: user._id, username: user.username },
+      creator: { _id: user?._id || 'unknown', username: user?.username || 'Unknown' },
       opponent: users.find(u => u._id === opponentId),
       status: 'active',
       createdAt: new Date().toISOString(),
@@ -313,7 +204,129 @@ const Dashboard = () => {
     setTimeout(() => {
       navigate(`/game/${dummyGame._id}`);
     }, 1000);
-  };
+  }, [user?._id, user?.username, users, navigate]);
+
+  // Listen for real-time game completion updates
+  useEffect(() => {
+    if (socket && user?._id) {
+      // Listen for game completion events
+      socket.on('gameCompleted', (data) => {
+        console.log('Game completed:', data);
+        
+        // Update stats if this user was involved in the game
+        if (data.creatorStats.userId === user._id) {
+          setUserStats(data.creatorStats);
+        } else if (data.opponentStats.userId === user._id) {
+          setUserStats(data.opponentStats);
+        }
+        
+        // Refresh the data to show updated stats
+        fetchData();
+      });
+
+      // Listen for user stats updates
+      socket.on('userStatsUpdated', (updatedStats) => {
+        if (updatedStats.userId === user._id) {
+          setUserStats(updatedStats);
+        }
+      });
+
+      return () => {
+        socket.off('gameCompleted');
+        socket.off('userStatsUpdated');
+      };
+    }
+  }, [socket, user?._id, fetchData]);
+
+  // Listen for window events from SocketContext
+  useEffect(() => {
+    if (!user?._id) return; // Don't set up listeners if user is not loaded
+    
+    const handleGameCompleted = (event) => {
+      console.log('Dashboard: Window game completed event:', event.detail);
+      const { gameId, winner, playerStats } = event.detail;
+      
+      // Update stats immediately for better UX
+      if (playerStats.userId === user._id) {
+        console.log('Dashboard: Updating local stats for user:', user._id);
+        
+        setUserStats(prevStats => {
+          const newStats = {
+            ...prevStats,
+            gamesPlayed: prevStats.gamesPlayed + 1,
+            gamesWon: prevStats.gamesWon + (playerStats.isWinner ? 1 : 0),
+            gamesLost: prevStats.gamesLost + (playerStats.isWinner ? 0 : 1),
+            totalLinesCompleted: prevStats.totalLinesCompleted + playerStats.linesCompleted,
+            averageLinesPerGame: 0
+          };
+          
+          // Recalculate average lines per game
+          newStats.averageLinesPerGame = newStats.gamesPlayed > 0 
+            ? Math.round((newStats.totalLinesCompleted / newStats.gamesPlayed) * 10) / 10 
+            : 0;
+          
+          // Update achievement level
+          if (newStats.gamesWon >= 100) {
+            newStats.achievementLevel = 'Bingo Master';
+          } else if (newStats.gamesWon >= 50) {
+            newStats.achievementLevel = 'Bingo Expert';
+          } else if (newStats.gamesWon >= 25) {
+            newStats.achievementLevel = 'Bingo Pro';
+          } else if (newStats.gamesWon >= 10) {
+            newStats.achievementLevel = 'Bingo Player';
+          } else {
+            newStats.achievementLevel = 'Bingo Rookie';
+          }
+          
+          // Update win rate
+          newStats.winRate = newStats.gamesPlayed > 0 
+            ? Math.round((newStats.gamesWon / newStats.gamesPlayed) * 100 * 10) / 10 
+            : 0;
+          
+          console.log('Dashboard: New stats calculated:', newStats);
+          
+          // Set visual feedback
+          setStatsUpdating(true);
+          
+          // Clear updating state after animation
+          setTimeout(() => setStatsUpdating(false), 2000);
+          
+          return newStats;
+        });
+        
+        // Show success message
+        toast.success(playerStats.isWinner ? '🎉 You won! Stats updated!' : 'Game completed! Stats updated!');
+      }
+      
+      // Refresh data from backend after a short delay
+      setTimeout(() => {
+        fetchData();
+      }, 1000);
+    };
+
+    window.addEventListener('gameCompleted', handleGameCompleted);
+    
+    return () => {
+      window.removeEventListener('gameCompleted', handleGameCompleted);
+    };
+  }, [user?._id, fetchData]);
+
+  // Auto-refresh stats every 30 seconds
+  useEffect(() => {
+    if (!user?._id || !accessToken) return;
+    
+    const interval = setInterval(() => {
+      refreshUserStats();
+    }, 30000); // 30 seconds
+
+    return () => clearInterval(interval);
+  }, [user?._id, accessToken, refreshUserStats]);
+
+  useEffect(() => {
+    if (user?._id && accessToken) {
+      fetchData();
+    }
+  }, [user?._id, accessToken, fetchData]);
 
   const handleInvitePlayer = async () => {
     if (!inviteUsername) {
@@ -393,7 +406,7 @@ const Dashboard = () => {
   }
 
   // Show loading state if user is not loaded yet
-  if (!user) {
+  if (authLoading || !user) {
     return (
       <div className="flex items-center justify-center min-h-96">
         <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
@@ -589,7 +602,7 @@ const Dashboard = () => {
             ) : (
               games.slice(0, 10).map((game) => {
                 const status = getGameStatus(game);
-                const opponent = game.creator._id === user._id ? game.opponent : game.creator;
+                const opponent = game.creator._id === user?._id ? game.opponent : game.creator;
                 
                 return (
                   <div key={game._id} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">

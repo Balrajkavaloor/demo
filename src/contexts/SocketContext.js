@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
+import { io } from 'socket.io-client';
 import toast from 'react-hot-toast';
 
 const SocketContext = createContext();
@@ -19,73 +20,75 @@ export const SocketProvider = ({ children }) => {
 
   useEffect(() => {
     if (user && accessToken) {
-      // Simulate socket connection without actually connecting
-      console.log('Simulating socket connection');
-      setConnected(true);
+      // Connect to Socket.IO server (backend server)
+      console.log('🔌 Attempting to connect to Socket.IO server...');
+      console.log('🔑 Access token:', accessToken ? 'Present' : 'Missing');
       
-      // Create a mock socket object with enhanced functionality
-      const mockSocket = {
-        emit: (event, data) => {
-          console.log(`Mock socket emit: ${event}`, data);
-          
-          // Simulate some responses
-          if (event === 'send-invitation') {
-            setTimeout(() => {
-              toast.success('Game invitation sent!');
-            }, 500);
-          }
-          
-          // Handle game completion events
-          if (event === 'gameCompleted') {
-            console.log('Game completed, updating stats:', data);
-            
-            // Emit stats update event to Dashboard
-            setTimeout(() => {
-              // Simulate real-time stats update
-              const event = new CustomEvent('gameCompleted', {
-                detail: {
-                  gameId: data.gameId,
-                  winner: data.winner,
-                  playerStats: data.playerStats
-                }
-              });
-              window.dispatchEvent(event);
-            }, 100);
-          }
+      const newSocket = io('http://localhost:5000', {
+        auth: {
+          token: accessToken
         },
-        on: (event, callback) => {
-          console.log(`Mock socket listener added: ${event}`);
-          
-          // Handle incoming events
-          if (event === 'gameCompleted') {
-            // Listen for game completion events from the backend
-            window.addEventListener('gameCompleted', (e) => {
-              callback(e.detail);
-            });
-          }
-        },
-        off: (event) => {
-          console.log(`Mock socket listener removed: ${event}`);
-          
-          if (event === 'gameCompleted') {
-            window.removeEventListener('gameCompleted', (e) => {
-              // Remove listener
-            });
-          }
-        },
-        close: () => {
-          console.log('Mock socket closed');
-          setConnected(false);
-        }
-      };
+        transports: ['websocket', 'polling'],
+        timeout: 20000,
+        forceNew: true
+      });
 
-      setSocket(mockSocket);
+      newSocket.on('connect', () => {
+        console.log('Connected to Socket.IO server');
+        setConnected(true);
+      });
+
+      newSocket.on('disconnect', () => {
+        console.log('Disconnected from Socket.IO server');
+        setConnected(false);
+      });
+
+      newSocket.on('connect_error', (error) => {
+        console.error('❌ Socket connection error:', error);
+        console.error('Error details:', {
+          message: error.message,
+          description: error.description,
+          context: error.context
+        });
+        toast.error(`Failed to connect to game server: ${error.message}`);
+      });
+
+      newSocket.on('error', (error) => {
+        console.error('❌ Socket error:', error);
+        toast.error(`Socket error: ${error.message}`);
+      });
+
+      setSocket(newSocket);
 
       return () => {
-        mockSocket.close();
+        newSocket.close();
       };
     }
   }, [user, accessToken]);
+
+  const createRoom = (data) => {
+    if (socket && connected) {
+      socket.emit('createRoom', data);
+    }
+  };
+
+  const joinRoom = (data) => {
+    if (socket && connected) {
+      socket.emit('joinRoom', data);
+    }
+  };
+
+  const leaveRoom = (data) => {
+    if (socket && connected) {
+      socket.emit('leaveRoom', data);
+    }
+  };
+
+  const startGame = (data) => {
+    if (socket && connected) {
+      socket.emit('startGame', data);
+    }
+  };
 
   const joinGame = (gameId) => {
     if (socket && connected) {
@@ -114,6 +117,10 @@ export const SocketProvider = ({ children }) => {
   const value = {
     socket,
     connected,
+    createRoom,
+    joinRoom,
+    leaveRoom,
+    startGame,
     joinGame,
     callNumber,
     sendInvitation,
